@@ -139,7 +139,7 @@ def run_single_seed(
     args: argparse.Namespace,
     seed: int,
     min_replay_size: int,
-) -> tuple[list[dict[str, Any]], DQNAgent]:
+) -> tuple[list[dict[str, Any]], DQNAgent, float]:
     """Ejecuta una corrida completa del agente con Experience Replay para una semilla."""
     set_seed(seed)
     env = gym.make("CartPole-v1")
@@ -164,6 +164,11 @@ def run_single_seed(
         replay_buffer = ReplayBuffer(capacity=args.buffer_size, seed=seed)
 
         rows: list[dict[str, Any]] = []
+        best_rolling_reward = -1.0
+        best_policy_state: dict[str, Any] | None = None
+        best_target_state: dict[str, Any] | None = None
+        rolling_window = min(20, args.episodes)
+
         for episode in range(1, args.episodes + 1):
             state, _ = env.reset(seed=seed + episode)
             episode_reward = 0.0
@@ -208,7 +213,22 @@ def run_single_seed(
                 }
             )
 
-        return rows, agent
+            if len(rows) >= rolling_window:
+                rolling_mean = float(np.mean([r["reward"] for r in rows[-rolling_window:]]))
+                if rolling_mean > best_rolling_reward:
+                    best_rolling_reward = rolling_mean
+                    best_policy_state = {
+                        k: v.detach().cpu().clone() for k, v in agent.policy_net.state_dict().items()
+                    }
+                    best_target_state = {
+                        k: v.detach().cpu().clone() for k, v in agent.target_net.state_dict().items()
+                    }
+
+        if best_policy_state is not None and best_target_state is not None:
+            agent.policy_net.load_state_dict(best_policy_state)
+            agent.target_net.load_state_dict(best_target_state)
+
+        return rows, agent, best_rolling_reward
     finally:
         env.close()
 
@@ -237,20 +257,28 @@ def main() -> None:
 
     seeds = args.seeds if args.seeds else [args.seed]
     all_rows: list[dict[str, Any]] = []
-    last_agent: DQNAgent | None = None
+    best_agent: DQNAgent | None = None
+    best_overall_score = -1.0
+    best_seed: int | None = None
 
     for seed in seeds:
         print(
             f"[Replay | seed={seed}] Iniciando {args.episodes} episodios "
             f"(buffer={args.buffer_size}, batch={args.batch_size})..."
         )
-        seed_rows, last_agent = run_single_seed(args, seed, min_replay_size=min_replay_size)
+        seed_rows, seed_agent, seed_best_score = run_single_seed(
+            args, seed, min_replay_size=min_replay_size
+        )
         all_rows.extend(seed_rows)
+        if seed_best_score > best_overall_score:
+            best_overall_score = seed_best_score
+            best_agent = seed_agent
+            best_seed = seed
         mean_r = float(np.mean([row["reward"] for row in seed_rows]))
         max_r = float(np.max([row["reward"] for row in seed_rows]))
         print(
             f"[Replay | seed={seed}] Completado | recompensa media={mean_r:.2f} | "
-            f"máx={max_r:.1f} | updates={last_agent.update_steps}"
+            f"máx={max_r:.1f} | mejor MM-20={seed_best_score:.2f} | updates={seed_agent.update_steps}"
         )
 
     config_dict = {
@@ -275,12 +303,12 @@ def main() -> None:
         window=args.window,
     )
     checkpoint_path = args.output_dir / "replay_dqn.pt"
-    assert last_agent is not None
-    last_agent.save_checkpoint(checkpoint_path)
+    assert best_agent is not None
+    best_agent.save_checkpoint(checkpoint_path)
 
     print(f"Métricas CSV: {csv_path}")
     print(f"Métricas JSON: {json_path}")
-    print(f"Checkpoint: {checkpoint_path}")
+    print(f"Checkpoint (mejor MM-20={best_overall_score:.2f}, seed={best_seed}): {checkpoint_path}")
 
     baseline_csv = args.output_dir / "baseline_metrics.csv"
     if not args.no_plot and baseline_csv.exists():

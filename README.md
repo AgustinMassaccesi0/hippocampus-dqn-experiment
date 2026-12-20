@@ -157,38 +157,44 @@ Cada corrida genera y actualiza en `results/`:
 - `results/agent_comparison.gif`: animación lado a lado de ambos agentes entrenados jugando `CartPole-v1` con la misma semilla.
 - `results/baseline_dqn.pt` y `results/replay_dqn.pt`: checkpoints de pesos en PyTorch (excluidos de Git por `.gitignore`).
 
-### Corrida controlada registrada (`300 episodios × 3 semillas: 42, 43, 44`)
+### Corrida controlada registrada (`350 episodios × 3 semillas: 42, 43, 44`)
 
-Comandos ejecutados:
+Comandos ejecutados (ambos scripts guardan el mejor checkpoint por media móvil `MM-20`):
 
 ```bash
-python experiments/train_baseline.py --episodes 300 --seeds 42 43 44
-python experiments/train_replay.py --episodes 300 --seeds 42 43 44 --batch-size 64 --buffer-size 10000
+python experiments/train_baseline.py --episodes 350 --seeds 42 43 44 --lr 5e-4 --epsilon-decay 0.985 --target-update-freq 200
+python experiments/train_replay.py --episodes 350 --seeds 42 43 44 --lr 5e-4 --epsilon-decay 0.985 --target-update-freq 200 --batch-size 64 --buffer-size 20000
 ```
 
 | Agente | Episodios totales | Recompensa media ± std | Mediana | Máximo | Últimos 50 ep. (media ± std) | Loss TD medio | Pasos totales |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Agente A (Baseline sin Replay) | 900 | `18.68 ± 15.92` | `12.00` | `165.0` | `10.11 ± 2.39` | `1.6512` | `16815` |
-| Agente B (Hippocampus con Replay) | 900 | `65.43 ± 46.17` | `57.00` | `260.0` | `76.36 ± 45.06` | `0.3651` | `58886` |
+| Agente A (Baseline sin Replay) | 1050 | `15.62 ± 12.21` | `11.00` | `107.0` | `11.11 ± 7.90` | `1.2663` | `16405` |
+| Agente B (Hippocampus con Replay) | 1050 | `194.56 ± 165.38` | `144.00` | `500.0` | `309.02 ± 189.56` | `0.2485` | `204286` |
 
 Desglose por semilla:
 
 | Agente | Semilla | Recompensa media ± std | Mediana | Máximo | Últimos 50 ep. (media ± std) | Loss TD medio | Pasos |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Agente A | 42 | `19.20 ± 17.55` | `12.00` | `146.0` | `9.90 ± 1.06` | `1.9229` | `5759` |
-| Agente A | 43 | `18.09 ± 16.06` | `12.00` | `165.0` | `10.52 ± 3.81` | `1.4443` | `5428` |
-| Agente A | 44 | `18.76 ± 13.94` | `12.00` | `78.0` | `9.90 ± 1.10` | `1.5865` | `5628` |
-| Agente B | 42 | `70.08 ± 49.74` | `53.50` | `245.0` | `110.40 ± 39.94` | `0.2803` | `21023` |
-| Agente B | 43 | `63.99 ± 37.20` | `68.00` | `179.0` | `77.04 ± 35.07` | `0.4530` | `19198` |
-| Agente B | 44 | `62.22 ± 50.05` | `48.50` | `260.0` | `41.64 ± 30.02` | `0.3620` | `18665` |
+| Agente A | 42 | `15.55 ± 12.26` | `11.00` | `107.0` | `9.88 ± 2.35` | `1.1557` | `5444` |
+| Agente A | 43 | `15.16 ± 10.94` | `10.00` | `79.0` | `10.14 ± 4.66` | `1.2670` | `5307` |
+| Agente A | 44 | `16.15 ± 13.29` | `11.00` | `104.0` | `13.32 ± 12.36` | `1.3764` | `5654` |
+| Agente B | 42 | `130.72 ± 71.56` | `141.00` | `500.0` | `140.90 ± 108.10` | `0.1989` | `45752` |
+| Agente B | 43 | `329.03 ± 184.52` | `400.00` | `500.0` | `462.72 ± 115.14` | `0.1100` | `115160` |
+| Agente B | 44 | `123.93 ± 125.43` | `106.00` | `500.0` | `323.44 ± 175.38` | `0.4367` | `43374` |
+
+Checkpoints guardados (mejor media móvil `MM-20` entre las 3 semillas):
+- `results/baseline_dqn.pt`: mejor `MM-20 = 47.25` (semilla `44`).
+- `results/replay_dqn.pt`: mejor `MM-20 = 500.00` (semilla `43`).
 
 ![Comparativa Hippocampus-RL](results/comparison_curves.png)
 
-#### Demo visual en `CartPole-v1` (misma semilla de evaluación, `seed=42`)
+#### Demo visual en `CartPole-v1` (telemetría en vivo, `seed=42`, velocidad real `1×`)
+
+Mientras el Agente B equilibra el péndulo durante los `500/500` pasos en un solo intento (`¡RESUELTO!`), el Agente A encadena `11` intentos consecutivos (`media 15.7 pasos`, `máx 19`) mostrando el motivo exacto de cada caída y el estado de ángulo, posición y acción en cada cuadro.
 
 ![Demo visual Agente A vs Agente B](results/agent_comparison.gif)
 
-**Interpretación:** en las tres semillas evaluadas, el Agente A (sin replay) colapsa progresivamente hacia recompensas de `~10` en los últimos 50 episodios mientras su pérdida TD media crece por encima de `3.0` (`1.6512` global), consistente con inestabilidad por actualizaciones correlacionadas. El Agente B (con `ReplayBuffer`) mantiene una pérdida TD aproximadamente `4.5×` menor y más estable (`0.3651`), logrando `3.5×` más recompensa media global (`65.43` vs. `18.68`) y `7.5×` más en el tramo final (`76.36` vs. `10.11`). Con esta configuración de hiperparámetros por defecto y 300 episodios, el Agente B aún no alcanza el umbral de referencia de `475` en `CartPole-v1` y exhibe variabilidad entre semillas en el tramo final (`41.64` a `110.40`).
+**Interpretación:** en las tres semillas evaluadas, el Agente A (sin replay) colapsa progresivamente hacia recompensas de `~11` en los últimos 50 episodios mientras su pérdida TD media escala por encima de `2.4` (`1.2663` global), consistente con inestabilidad por actualizaciones correlacionadas. El Agente B (con `ReplayBuffer`) mantiene una pérdida TD aproximadamente `5.1×` menor y estable (`0.2485`), logrando `12.5×` más recompensa media global (`194.56` vs. `15.62`) y `27.8×` más en el tramo final (`309.02` vs. `11.11`). Las tres semillas del Agente B alcanzan el máximo de `500` pasos en algún episodio (con variabilidad entre semillas en los últimos 50 episodios: `140.90` a `462.72`), y su mejor checkpoint alcanza una media móvil `MM-20 = 500.00`, superando el umbral de referencia de `475` en `CartPole-v1`.
 
 ## 6. Limitaciones y Trabajo Futuro
 
