@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ COLOR_DIVIDER = "#3a424d"
 COLOR_TEXT = "#f5f7fa"
 COLOR_SUBTEXT = "#c7d0dc"
 COLOR_WARN = "#f59e0b"
+COLOR_DANGER = "#ef4444"
 COLOR_OK = "#22c55e"
 
 
@@ -47,6 +49,7 @@ class FrameState:
     cart_pos: float
     pole_angle_deg: float
     action: int | None
+    falling: bool = False
     ended: bool = False
     end_reason: str = ""
     end_steps: int = 0
@@ -162,21 +165,94 @@ def record_single_episode(
                     truncated=bool(truncated),
                 )
                 updated_history = prior + [steps]
-                states.append(
-                    FrameState(
-                        rgb=last_frame,
-                        step=steps,
-                        attempt=attempt,
-                        cart_pos=cart_pos,
-                        pole_angle_deg=pole_angle_deg,
-                        action=last_action,
-                        ended=True,
-                        end_reason=end_reason,
-                        end_steps=steps,
-                        completed_attempts=len(updated_history),
-                        avg_steps=float(np.mean(updated_history)),
+
+                if terminated:
+                    # Continúa simulando la física para mostrar la caída completa del poste (~90°)
+                    # manteniendo congelado el conteo oficial de pasos.
+                    states.append(
+                        FrameState(
+                            rgb=last_frame,
+                            step=steps,
+                            attempt=attempt,
+                            cart_pos=cart_pos,
+                            pole_angle_deg=pole_angle_deg,
+                            action=last_action,
+                            falling=True,
+                            ended=False,
+                            completed_attempts=len(prior),
+                            avg_steps=prior_mean,
+                        )
                     )
-                )
+                    fall_pos = cart_pos
+                    fall_deg = pole_angle_deg
+                    prev_log_level = gym.logger.min_level
+                    prev_force_mag = env.unwrapped.force_mag
+                    gym.logger.min_level = gym.logger.ERROR
+                    env.unwrapped.force_mag = 0.0
+                    try:
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore")
+                            for extra in range(1, 31):
+                                fall_obs, _, _, _, _ = env.step(0)
+                                fall_pos = float(fall_obs[0])
+                                fall_deg = float(np.degrees(fall_obs[2]))
+                                fall_frame = env.render()
+                                if fall_frame is not None:
+                                    last_frame = fall_frame
+                                hit_floor = abs(fall_deg) >= 85.0 or abs(fall_pos) >= 3.2
+                                if extra % max(1, frame_skip) == 0 and not hit_floor:
+                                    states.append(
+                                        FrameState(
+                                            rgb=last_frame,
+                                            step=steps,
+                                            attempt=attempt,
+                                            cart_pos=fall_pos,
+                                            pole_angle_deg=fall_deg,
+                                            action=None,
+                                            falling=True,
+                                            ended=False,
+                                            completed_attempts=len(prior),
+                                            avg_steps=prior_mean,
+                                        )
+                                    )
+                                if hit_floor:
+                                    break
+                    finally:
+                        env.unwrapped.force_mag = prev_force_mag
+                        gym.logger.min_level = prev_log_level
+
+                    states.append(
+                        FrameState(
+                            rgb=last_frame,
+                            step=steps,
+                            attempt=attempt,
+                            cart_pos=fall_pos,
+                            pole_angle_deg=fall_deg,
+                            action=None,
+                            falling=True,
+                            ended=True,
+                            end_reason=end_reason,
+                            end_steps=steps,
+                            completed_attempts=len(updated_history),
+                            avg_steps=float(np.mean(updated_history)),
+                        )
+                    )
+                else:
+                    states.append(
+                        FrameState(
+                            rgb=last_frame,
+                            step=steps,
+                            attempt=attempt,
+                            cart_pos=cart_pos,
+                            pole_angle_deg=pole_angle_deg,
+                            action=last_action,
+                            ended=True,
+                            end_reason=end_reason,
+                            end_steps=steps,
+                            completed_attempts=len(updated_history),
+                            avg_steps=float(np.mean(updated_history)),
+                        )
+                    )
             elif steps % max(1, frame_skip) == 0:
                 states.append(
                     FrameState(
@@ -372,8 +448,19 @@ def _render_panel_block(
     else:
         action_str = "—"
 
-    angle_color = COLOR_WARN if abs(state.pole_angle_deg) >= 9.0 else COLOR_SUBTEXT
-    pos_color = COLOR_WARN if abs(state.cart_pos) >= 1.8 else COLOR_SUBTEXT
+    if state.falling or abs(state.pole_angle_deg) >= 12.0:
+        angle_color = COLOR_DANGER
+    elif abs(state.pole_angle_deg) >= 9.0:
+        angle_color = COLOR_WARN
+    else:
+        angle_color = COLOR_SUBTEXT
+
+    if abs(state.cart_pos) >= 2.4:
+        pos_color = COLOR_DANGER
+    elif abs(state.cart_pos) >= 1.8:
+        pos_color = COLOR_WARN
+    else:
+        pos_color = COLOR_SUBTEXT
 
     angle_text = f"Ángulo: {state.pole_angle_deg:+5.1f}° / ±12°"
     pos_text = f"Pos: {state.cart_pos:+5.2f} / ±2.4"
@@ -609,7 +696,7 @@ def main() -> None:
         attempt=1,
         frame_skip=args.frame_skip,
     )
-    pause_frames = max(6, int(0.6 * max(1, args.fps)))
+    pause_frames = max(6, int(0.45 * max(1, args.fps)))
     baseline_timeline, baseline_attempts, _ = record_multi_attempt_timeline(
         agent=baseline_agent,
         base_seed=args.seed,

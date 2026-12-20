@@ -190,7 +190,7 @@ Checkpoints guardados (mejor media móvil `MM-20` entre las 3 semillas):
 
 #### Demo visual en `CartPole-v1` (telemetría en vivo, `seed=42`, velocidad real `1×`)
 
-Mientras el Agente B equilibra el péndulo durante los `500/500` pasos en un solo intento (`¡RESUELTO!`), el Agente A encadena `11` intentos consecutivos (`media 15.7 pasos`, `máx 19`) mostrando el motivo exacto de cada caída y el estado de ángulo, posición y acción en cada cuadro.
+Mientras el Agente B equilibra el péndulo durante los `500/500` pasos en un solo intento (`¡RESUELTO!`), el Agente A encadena `8` intentos consecutivos (`media 15.6 pasos`, `máx 19`) dejando ver la **caída física completa por gravedad hasta ~90°** (con el conteo oficial de pasos congelado al superar `±12°`), el motivo de cada caída y la telemetría de ángulo, posición y acción en cada cuadro.
 
 ![Demo visual Agente A vs Agente B](results/agent_comparison.gif)
 
