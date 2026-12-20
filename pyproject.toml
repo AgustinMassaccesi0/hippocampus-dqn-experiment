@@ -1,0 +1,20 @@
+[project]
+name = "hippocampus-dqn-experiment"
+version = "0.1.0"
+description = "Controlled NeuroAI DQN experiment comparing online learning vs hippocampal-inspired Experience Replay on CartPole-v1"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+
+[tool.hippocampus]
+default_seed = 42

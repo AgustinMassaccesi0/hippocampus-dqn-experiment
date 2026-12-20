@@ -1,0 +1,30 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Caché y bytecode de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Empaquetado y compilación
+*.egg-info/
+build/
+dist/
+
+# Pesos y checkpoints de modelos (archivos grandes)
+*.pt
+*.pth
+results/*.pt
+results/*.pth
+
+# Artefactos del sistema operativo
+.DS_Store
+Thumbs.db

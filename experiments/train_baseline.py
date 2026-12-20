@@ -1,0 +1,269 @@
+"""Entrenamiento del Agente A (Baseline DQN sin Experience Replay) en CartPole-v1."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import warnings
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import gymnasium as gym
+import matplotlib.pyplot as plt
+import numpy as np
+
+from src.agent import DQNAgent, DQNConfig, set_seed
+from src.plotting import load_metrics_csv, plot_comparison
+
+
+def parse_args() -> argparse.Namespace:
+    """Parsea los argumentos de línea de comandos para el experimento baseline."""
+    parser = argparse.ArgumentParser(
+        description="Entrena un agente DQN online (sin Experience Replay) en CartPole-v1."
+    )
+    parser.add_argument("--seed", type=int, default=42, help="Semilla aleatoria principal.")
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Lista opcional de semillas para ejecutar múltiples corridas reproducibles.",
+    )
+    parser.add_argument("--episodes", type=int, default=300, help="Número de episodios por semilla.")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Tasa de aprendizaje de Adam.")
+    parser.add_argument("--gamma", type=float, default=0.99, help="Factor de descuento.")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=1,
+        help="Tamaño de lote (en baseline sin replay se mantiene en 1).",
+    )
+    parser.add_argument("--epsilon-start", type=float, default=1.0, help="Epsilon inicial.")
+    parser.add_argument("--epsilon-end", type=float, default=0.05, help="Epsilon mínimo.")
+    parser.add_argument(
+        "--epsilon-decay",
+        type=float,
+        default=0.99,
+        help="Factor de decaimiento multiplicativo de epsilon por episodio.",
+    )
+    parser.add_argument(
+        "--target-update-freq",
+        type=int,
+        default=200,
+        help="Frecuencia de sincronización de la red objetivo (en pasos de gradiente).",
+    )
+    parser.add_argument(
+        "--hidden-dims",
+        type=int,
+        nargs="+",
+        default=[128, 128],
+        help="Dimensiones de las capas ocultas del MLP.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("results"),
+        help="Directorio donde se guardarán métricas, checkpoint y gráfico.",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        default=20,
+        help="Ventana de media móvil para el gráfico comparativo.",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="Desactiva la generación automática de results/comparison_curves.png.",
+    )
+    return parser.parse_args()
+
+
+def _build_summary(rows: list[dict[str, Any]], window: int) -> dict[str, Any]:
+    rewards = np.asarray([row["reward"] for row in rows], dtype=np.float64)
+    losses = np.asarray([row["avg_loss"] for row in rows], dtype=np.float64)
+    tail_size = max(1, min(window, len(rewards)))
+    return {
+        "num_rows": len(rows),
+        "reward_mean": float(rewards.mean()),
+        "reward_std": float(rewards.std(ddof=0)),
+        "reward_max": float(rewards.max()),
+        "reward_last_window_mean": float(rewards[-tail_size:].mean()),
+        "avg_loss_mean": float(losses.mean()),
+        "total_steps": int(sum(row["steps"] for row in rows)),
+    }
+
+
+def _save_metrics(
+    rows: list[dict[str, Any]],
+    output_dir: Path,
+    config: dict[str, Any],
+    window: int,
+) -> tuple[Path, Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = output_dir / "baseline_metrics.csv"
+    json_path = output_dir / "baseline_metrics.json"
+
+    fieldnames = ["episode", "seed", "reward", "avg_loss", "epsilon", "steps"]
+    with csv_path.open("w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    payload = {
+        "experiment": "baseline_no_replay",
+        "config": config,
+        "summary": _build_summary(rows, window=window),
+        "episodes": rows,
+    }
+    with json_path.open("w", encoding="utf-8") as json_file:
+        json.dump(payload, json_file, indent=2, ensure_ascii=False)
+
+    return csv_path, json_path
+
+
+def run_single_seed(args: argparse.Namespace, seed: int) -> tuple[list[dict[str, Any]], DQNAgent]:
+    """Ejecuta una corrida completa del agente baseline para una semilla dada."""
+    set_seed(seed)
+    env = gym.make("CartPole-v1")
+    try:
+        env.action_space.seed(seed)
+        state_dim = int(env.observation_space.shape[0])
+        action_dim = int(env.action_space.n)
+
+        config = DQNConfig(
+            state_dim=state_dim,
+            action_dim=action_dim,
+            hidden_dims=tuple(args.hidden_dims),
+            lr=args.lr,
+            gamma=args.gamma,
+            epsilon_start=args.epsilon_start,
+            epsilon_end=args.epsilon_end,
+            epsilon_decay=args.epsilon_decay,
+            target_update_freq=args.target_update_freq,
+            device="cpu",
+        )
+        agent = DQNAgent(config=config, seed=seed)
+
+        rows: list[dict[str, Any]] = []
+        for episode in range(1, args.episodes + 1):
+            state, _ = env.reset(seed=seed + episode)
+            episode_reward = 0.0
+            episode_losses: list[float] = []
+            steps = 0
+            episode_done = False
+
+            while not episode_done:
+                action = agent.select_action(state)
+                next_state, reward, terminated, truncated, _ = env.step(action)
+                # No truncar el valor bootstrap cuando el episodio llega al límite de pasos.
+                loss = agent.update_online(
+                    state=state,
+                    action=action,
+                    reward=float(reward),
+                    next_state=next_state,
+                    done=bool(terminated),
+                )
+                episode_losses.append(loss)
+                episode_reward += float(reward)
+                steps += 1
+                state = next_state
+                episode_done = bool(terminated or truncated)
+
+            current_epsilon = agent.epsilon
+            agent.decay_epsilon()
+            avg_loss = float(np.mean(episode_losses)) if episode_losses else 0.0
+
+            rows.append(
+                {
+                    "episode": episode,
+                    "seed": seed,
+                    "reward": round(episode_reward, 4),
+                    "avg_loss": round(avg_loss, 6),
+                    "epsilon": round(current_epsilon, 6),
+                    "steps": steps,
+                }
+            )
+
+        return rows, agent
+    finally:
+        env.close()
+
+
+def main() -> None:
+    """Punto de entrada CLI para entrenar el Agente A (sin Experience Replay)."""
+    args = parse_args()
+    if args.episodes <= 0:
+        raise ValueError(f"--episodes debe ser positivo, se recibió {args.episodes}.")
+    if args.batch_size != 1:
+        warnings.warn(
+            f"Agente A (baseline sin replay) entrena exclusivamente online con batch_size=1; "
+            f"se ignorará --batch-size={args.batch_size}.",
+            UserWarning,
+            stacklevel=1,
+        )
+
+    seeds = args.seeds if args.seeds else [args.seed]
+    all_rows: list[dict[str, Any]] = []
+    last_agent: DQNAgent | None = None
+
+    for seed in seeds:
+        print(f"[Baseline | seed={seed}] Iniciando {args.episodes} episodios en CartPole-v1...")
+        seed_rows, last_agent = run_single_seed(args, seed)
+        all_rows.extend(seed_rows)
+        mean_r = float(np.mean([row["reward"] for row in seed_rows]))
+        max_r = float(np.max([row["reward"] for row in seed_rows]))
+        print(
+            f"[Baseline | seed={seed}] Completado | recompensa media={mean_r:.2f} | "
+            f"máx={max_r:.1f} | updates={last_agent.update_steps}"
+        )
+
+    config_dict = {
+        "env": "CartPole-v1",
+        "seeds": seeds,
+        "episodes": args.episodes,
+        "lr": args.lr,
+        "gamma": args.gamma,
+        "effective_batch_size": 1,
+        "requested_batch_size": args.batch_size,
+        "epsilon_start": args.epsilon_start,
+        "epsilon_end": args.epsilon_end,
+        "epsilon_decay": args.epsilon_decay,
+        "target_update_freq": args.target_update_freq,
+        "hidden_dims": args.hidden_dims,
+    }
+    csv_path, json_path = _save_metrics(
+        rows=all_rows,
+        output_dir=args.output_dir,
+        config=config_dict,
+        window=args.window,
+    )
+    checkpoint_path = args.output_dir / "baseline_dqn.pt"
+    assert last_agent is not None
+    last_agent.save_checkpoint(checkpoint_path)
+
+    print(f"Métricas CSV: {csv_path}")
+    print(f"Métricas JSON: {json_path}")
+    print(f"Checkpoint: {checkpoint_path}")
+
+    replay_csv = args.output_dir / "replay_metrics.csv"
+    if not args.no_plot and replay_csv.exists():
+        plot_path = args.output_dir / "comparison_curves.png"
+        fig = plot_comparison(
+            baseline_df=load_metrics_csv(csv_path),
+            replay_df=load_metrics_csv(replay_csv),
+            output_path=plot_path,
+            window=args.window,
+        )
+        plt.close(fig)
+        print(f"Gráfico comparativo actualizado: {plot_path}")
+
+
+if __name__ == "__main__":
+    main()
