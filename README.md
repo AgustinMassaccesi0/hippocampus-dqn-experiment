@@ -36,7 +36,8 @@ hippocampus-dqn-experiment/
 │   └── plotting.py             # Curvas de recompensa, media móvil y bandas de desvío
 ├── experiments/
 │   ├── train_baseline.py       # Entrenamiento Agente A (sin Experience Replay)
-│   └── train_replay.py         # Entrenamiento Agente B (con Experience Replay)
+│   ├── train_replay.py         # Entrenamiento Agente B (con Experience Replay)
+│   └── render_demo.py          # Demo visual lado a lado (GIF) o en vivo (--live)
 ├── notebooks/
 │   └── analysis.ipynb          # Comparativa visual A vs. B, estadísticas y conclusiones
 ├── tests/
@@ -123,6 +124,16 @@ python experiments/train_replay.py --episodes 300 --seeds 42 43 44 --lr 1e-3 --g
 python -m src.plotting --baseline results/baseline_metrics.csv --replay results/replay_metrics.csv --output results/comparison_curves.png --window 20
 ```
 
+### Generar demo visual (GIF lado a lado) o ver en vivo
+
+```bash
+# Genera results/agent_comparison.gif comparando ambos checkpoints con la misma semilla
+python experiments/render_demo.py --seed 42
+
+# Ejecuta primero Agente A y luego Agente B en una ventana gráfica en vivo
+python experiments/render_demo.py --seed 42 --live
+```
+
 ### Abrir el notebook de análisis
 
 ```bash
@@ -143,6 +154,7 @@ Cada corrida genera y actualiza en `results/`:
 - `results/baseline_metrics.csv` y `results/baseline_metrics.json`: métricas por episodio (`episode`, `seed`, `reward`, `avg_loss`, `epsilon`, `steps`), configuración y resumen estadístico del Agente A.
 - `results/replay_metrics.csv` y `results/replay_metrics.json`: métricas por episodio, configuración y resumen estadístico del Agente B.
 - `results/comparison_curves.png`: comparación de recompensa (cruda + media móvil o media ± desvío estándar multi-semilla), pérdida TD promedio y curva de `epsilon`.
+- `results/agent_comparison.gif`: animación lado a lado de ambos agentes entrenados jugando `CartPole-v1` con la misma semilla.
 - `results/baseline_dqn.pt` y `results/replay_dqn.pt`: checkpoints de pesos en PyTorch (excluidos de Git por `.gitignore`).
 
 ### Corrida controlada registrada (`300 episodios × 3 semillas: 42, 43, 44`)
@@ -171,6 +183,10 @@ Desglose por semilla:
 | Agente B | 44 | `62.22 ± 50.05` | `48.50` | `260.0` | `41.64 ± 30.02` | `0.3620` | `18665` |
 
 ![Comparativa Hippocampus-RL](results/comparison_curves.png)
+
+#### Demo visual en `CartPole-v1` (misma semilla de evaluación, `seed=42`)
+
+![Demo visual Agente A vs Agente B](results/agent_comparison.gif)
 
 **Interpretación:** en las tres semillas evaluadas, el Agente A (sin replay) colapsa progresivamente hacia recompensas de `~10` en los últimos 50 episodios mientras su pérdida TD media crece por encima de `3.0` (`1.6512` global), consistente con inestabilidad por actualizaciones correlacionadas. El Agente B (con `ReplayBuffer`) mantiene una pérdida TD aproximadamente `4.5×` menor y más estable (`0.3651`), logrando `3.5×` más recompensa media global (`65.43` vs. `18.68`) y `7.5×` más en el tramo final (`76.36` vs. `10.11`). Con esta configuración de hiperparámetros por defecto y 300 episodios, el Agente B aún no alcanza el umbral de referencia de `475` en `CartPole-v1` y exhibe variabilidad entre semillas en el tramo final (`41.64` a `110.40`).
 
